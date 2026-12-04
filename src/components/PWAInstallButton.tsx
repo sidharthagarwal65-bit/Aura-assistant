@@ -33,6 +33,7 @@ export function PWAInstallButton() {
         className="min-h-[44px] px-3 flex items-center gap-1.5 rounded-xl border border-white/[0.08] bg-white/[0.03] text-slate-300 hover:bg-white/[0.07] hover:text-slate-100 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0"
       >
         <Smartphone className="h-3.5 w-3.5 text-sky-400 shrink-0" />
+        <span className="sm:hidden">Home</span>
         <span className="hidden sm:inline">Home Screen</span>
       </button>
 
@@ -93,7 +94,7 @@ export function PWAInstallButton() {
             )}
 
             <p className="text-[11px] text-slate-400 leading-relaxed pt-1 border-t border-white/[0.07]">
-              Note: Web apps cannot replace the phone&apos;s lock-screen assistant button or place silent cellular calls without opening the phone dialer.
+              Note: Opening Aura from your Home Screen launches straight into the Siri-style bottom voice overlay. Web apps cannot bind to the phone&apos;s physical Home button over other apps without a native Android app.
             </p>
           </div>
         </div>

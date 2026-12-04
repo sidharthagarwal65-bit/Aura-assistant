@@ -176,6 +176,7 @@ export default function App() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [transcriptOpen, setTranscriptOpen] = useState<boolean>(false);
   const [prefsOpen, setPrefsOpen] = useState<boolean>(false);
+  const [assistantOpen, setAssistantOpen] = useState<boolean>(true);
   const [preferences, setPreferences] = useState<UserPreferences>(() =>
     loadSyncFallbackPreferences()
   );
@@ -778,8 +779,11 @@ export default function App() {
         };
 
         const params = new URLSearchParams(window.location.search);
-        if (params.get("listen") === "1" && statusObj.state === "granted") {
-          startSession();
+        if (params.get("listen") === "1") {
+          setAssistantOpen(true);
+          if (statusObj.state === "granted") {
+            startSession();
+          }
         }
       } catch {
         // Safari and some browsers do not support permissions.query("microphone")
@@ -788,8 +792,20 @@ export default function App() {
 
     checkPermissions();
 
+    // Ensure auto-started AudioContexts unlock on the very first touch if browser suspended them
+    const unlockSuspendedAudio = () => {
+      if (outputAudioCtxRef.current?.state === "suspended") {
+        outputAudioCtxRef.current.resume().catch(() => {});
+      }
+      if (inputAudioCtxRef.current?.state === "suspended") {
+        inputAudioCtxRef.current.resume().catch(() => {});
+      }
+    };
+    window.addEventListener("pointerdown", unlockSuspendedAudio, { passive: true });
+
     return () => {
       mounted = false;
+      window.removeEventListener("pointerdown", unlockSuspendedAudio);
       if (statusObj) {
         statusObj.onchange = null;
       }
@@ -829,12 +845,25 @@ export default function App() {
   );
 
   const handleToggleSession = useCallback(() => {
+    setAssistantOpen(true);
     if (sessionState === "idle" || sessionState === "error") {
       startSession({ speakerOnly: false });
     } else {
       cleanupSession("idle");
     }
   }, [cleanupSession, sessionState, startSession]);
+
+  const handleWakeFromDock = useCallback(() => {
+    setAssistantOpen(true);
+    if (sessionState === "idle" || sessionState === "error") {
+      startSession({ speakerOnly: false });
+    }
+  }, [sessionState, startSession]);
+
+  const handleMinimizeSheet = useCallback(() => {
+    setTranscriptOpen(false);
+    setAssistantOpen(false);
+  }, []);
 
   const handleTextSubmit = useCallback(
     (e: FormEvent) => {
@@ -1008,69 +1037,39 @@ export default function App() {
   }, [transcript]);
 
   return (
-    <div className="relative flex flex-col justify-between h-[100dvh] w-full overflow-hidden bg-[#07090E]/95 text-slate-100">
-      {/* Subtle ambient depth */}
+    <div className="relative flex flex-col justify-end h-[100dvh] w-full overflow-hidden bg-[#07090E]/80 text-slate-100">
+      {/* Subtle Siri-style bottom atmospheric glow */}
       <div
         aria-hidden="true"
-        className="pointer-events-none fixed inset-0 bg-[radial-gradient(ellipse_at_50%_88%,rgba(56,189,248,0.12),transparent_58%)]"
+        className="pointer-events-none fixed inset-0 bg-[radial-gradient(ellipse_at_50%_92%,rgba(56,189,248,0.14),transparent_56%)]"
       />
-
-      {/* Quiet Floating Top Bar (overlay feel — minimal footprint, no heavy app shell) */}
-      <div className="relative z-20 flex items-center justify-between gap-3 px-4 sm:px-6 pt-3 pb-1 shrink-0">
-        <div className="flex items-center gap-3">
-          <span className="font-display text-sm font-semibold tracking-tight text-slate-300 whitespace-nowrap">
-            Aura Assistant
-          </span>
-          <span className="hidden md:inline text-xs text-slate-500 whitespace-nowrap">
-            English · हिन्दी · ଓଡ଼ିଆ · Hinglish
-          </span>
-        </div>
-
-        <div className="flex items-center gap-1.5 shrink-0">
-          <PWAInstallButton />
-
-          {isEmbeddedFrame && typeof window !== "undefined" && (
-            <a
-              href={window.location.href}
-              target="_blank"
-              rel="noopener noreferrer"
-              aria-label="Open Assistant in full browser tab"
-              className="min-h-[40px] px-3 flex items-center gap-1.5 rounded-xl border border-white/[0.08] bg-white/[0.04] hover:bg-white/[0.08] text-xs font-medium text-sky-300 transition-colors whitespace-nowrap"
-            >
-              <ExternalLink className="h-3.5 w-3.5" />
-              <span>Full Tab</span>
-            </a>
-          )}
-
-          <button
-            type="button"
-            onClick={() => setPrefsOpen(true)}
-            aria-label="Memory and contacts"
-            className="min-h-[40px] px-3 flex items-center gap-1.5 rounded-xl text-xs font-medium border border-white/[0.08] bg-white/[0.04] text-slate-200 hover:bg-white/[0.08] transition-colors cursor-pointer whitespace-nowrap"
-          >
-            <SlidersHorizontal className="h-3.5 w-3.5 text-sky-400" />
-            <span>Contacts</span>
-            {preferences.contacts.length > 0 && (
-              <span className="text-slate-400 font-mono-tabular">
-                · {preferences.contacts.length}
-              </span>
-            )}
-          </button>
-        </div>
-      </div>
 
       {!isOnline && (
         <div
           role="status"
-          className="relative z-20 mx-auto mt-1 rounded-xl bg-amber-500/15 border border-amber-400/25 px-3.5 py-1 text-xs text-amber-200"
+          className="relative z-20 mx-auto mt-3 rounded-xl bg-amber-500/15 border border-amber-400/25 px-3.5 py-1 text-xs text-amber-200"
         >
           Offline — voice streaming requires an internet connection.
         </div>
       )}
 
-      {/* Upper Floating Overlay Area (Action Cards, Mic Recovery, Expandable Transcript) */}
-      <main className="relative z-10 flex-1 min-h-0 overflow-y-auto px-3 sm:px-6 max-w-3xl w-full mx-auto transcript-scroll">
-        <div className="min-h-full flex flex-col justify-end gap-2.5 pt-2 pb-3">
+      {/* Open Ambient Backdrop & Floating Cards (Tap empty upper area to minimize to Siri bottom dock) */}
+      <main
+        onClick={(e) => {
+          if (e.target === e.currentTarget && assistantOpen && !isSessionActive) {
+            handleMinimizeSheet();
+          }
+        }}
+        className="relative z-10 flex-1 min-h-0 overflow-y-auto px-3 sm:px-6 max-w-2xl w-full mx-auto transcript-scroll"
+      >
+        <div
+          onClick={(e) => {
+            if (e.target === e.currentTarget && assistantOpen && !isSessionActive) {
+              handleMinimizeSheet();
+            }
+          }}
+          className="min-h-full flex flex-col justify-end gap-2.5 pt-4 pb-3"
+        >
           <TranscriptPanel
             entries={transcript}
             isOpen={transcriptOpen}
@@ -1078,7 +1077,7 @@ export default function App() {
             onClear={() => setTranscript([])}
           />
 
-          {micIssue && (
+          {micIssue && assistantOpen && (
             <div className="flex justify-center">
               <MicRecoveryCard
                 issue={micIssue}
@@ -1110,69 +1109,139 @@ export default function App() {
         </div>
       </main>
 
-      {/* Google Assistant-Style Bottom Overlay Sheet */}
-      <section
-        aria-label="Voice Assistant Overlay"
-        className="relative z-20 w-full max-w-3xl mx-auto rounded-t-[28px] border-t border-x border-white/[0.1] bg-[#0D111A]/95 backdrop-blur-2xl shadow-[0_-18px_60px_rgba(0,0,0,0.72)] overflow-hidden shrink-0"
-      >
-        {/* Glowing Google-Assistant-style audio-reactive light bar along top rim */}
-        <AssistantLightBar
-          state={sessionState}
-          micAnalyser={micAnalyser}
-          speakerAnalyser={speakerAnalyser}
-        />
+      {/* Minimized Siri-style Floating Bottom Wake Bar OR Expanded Assistant Bottom Overlay */}
+      {!assistantOpen ? (
+        <div className="relative z-20 w-full max-w-md mx-auto px-4 pb-5 shrink-0">
+          <div className="flex items-center justify-between gap-3 rounded-full border border-white/[0.12] bg-[#0D111A]/95 px-3 py-2 backdrop-blur-2xl shadow-[0_-10px_40px_rgba(0,0,0,0.65)]">
+            <button
+              type="button"
+              onClick={handleWakeFromDock}
+              className="flex flex-1 items-center gap-3 min-w-0 min-h-[48px] text-left cursor-pointer"
+            >
+              <div className="h-10 w-10 rounded-full bg-gradient-to-tr from-sky-500 via-cyan-400 to-indigo-400 flex items-center justify-center shrink-0 shadow-[0_0_20px_rgba(56,189,248,0.4)]">
+                <Mic className="h-5 w-5 text-slate-950" />
+              </div>
+              <div className="min-w-0">
+                <p className="font-display text-sm font-semibold text-slate-100 truncate">
+                  {isSessionActive ? statusHeadline : "Tap to ask Aura"}
+                </p>
+                <p className="text-xs text-slate-400 truncate">
+                  One-touch voice, calls &amp; apps
+                </p>
+              </div>
+            </button>
 
-        <div className="px-4 sm:px-6 pt-2.5 pb-4 sm:pb-5 space-y-3">
-          {/* Sheet Grab Handle */}
-          <div
-            aria-hidden="true"
-            className="mx-auto h-1 w-9 rounded-full bg-white/[0.16]"
+            <button
+              type="button"
+              onClick={() => setPrefsOpen(true)}
+              aria-label="Contacts and memory"
+              className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full border border-white/[0.08] bg-white/[0.05] text-slate-300 hover:text-white cursor-pointer shrink-0"
+            >
+              <SlidersHorizontal className="h-4 w-4 text-sky-400" />
+            </button>
+          </div>
+        </div>
+      ) : (
+        <section
+          aria-label="Voice Assistant Overlay"
+          className="relative z-20 w-full max-w-2xl mx-auto rounded-t-[28px] border-t border-x border-white/[0.1] bg-[#0D111A]/95 backdrop-blur-2xl shadow-[0_-18px_60px_rgba(0,0,0,0.75)] overflow-hidden shrink-0"
+        >
+          {/* Glowing audio-reactive light bar along top rim */}
+          <AssistantLightBar
+            state={sessionState}
+            micAnalyser={micAnalyser}
+            speakerAnalyser={speakerAnalyser}
           />
 
-          {/* Compact Orb + Live Assistant Headline & Streaming Caption */}
-          <div className="flex items-center gap-3.5 sm:gap-4">
-            <VoiceOrb
-              size="compact"
-              state={sessionState}
-              micAnalyser={micAnalyser}
-              speakerAnalyser={speakerAnalyser}
-              onToggle={handleToggleSession}
-            />
-
-            <div className="min-w-0 flex-1 text-left space-y-1">
-              <p className="font-display text-base sm:text-lg font-semibold tracking-tight text-slate-100 truncate">
-                {statusHeadline}
-              </p>
-
-              {errorMessage ? (
-                <p
-                  role="alert"
-                  className="text-xs sm:text-sm text-rose-300 leading-snug line-clamp-2"
-                >
-                  {errorMessage}
-                </p>
-              ) : !transcriptOpen && latestCaption ? (
+          <div className="px-4 sm:px-6 pt-2 pb-4 sm:pb-5 space-y-3">
+            {/* Compact Sheet Header: Grab Handle + Quiet Utility Triggers */}
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
                 <button
                   type="button"
-                  onClick={() => setTranscriptOpen(true)}
-                  className="block text-left text-xs sm:text-sm text-slate-300 hover:text-white transition-colors line-clamp-2 cursor-pointer"
+                  onClick={() => setPrefsOpen(true)}
+                  aria-label="Memory and contacts"
+                  className="min-h-[40px] px-2.5 flex items-center gap-1.5 rounded-xl text-xs font-medium text-slate-300 hover:text-slate-100 hover:bg-white/[0.06] transition-colors cursor-pointer whitespace-nowrap"
                 >
-                  <span className="text-slate-500 mr-1.5">
-                    {latestCaption.role === "user" ? "You:" : "Aura:"}
-                  </span>
-                  {latestCaption.text}
+                  <SlidersHorizontal className="h-3.5 w-3.5 text-sky-400" />
+                  <span>Contacts</span>
+                  {preferences.contacts.length > 0 && (
+                    <span className="text-slate-400 font-mono-tabular">
+                      · {preferences.contacts.length}
+                    </span>
+                  )}
                 </button>
-              ) : (
-                <p className="text-xs text-slate-400 line-clamp-1">
-                  {preferences.contacts.length > 0
-                    ? `${preferences.contacts.length} saved contact${
-                        preferences.contacts.length === 1 ? "" : "s"
-                      } ready for direct calling`
-                    : "Tap Contacts to import your phonebook, or speak to call & launch apps"}
-                </p>
-              )}
+
+                <PWAInstallButton />
+
+                {isEmbeddedFrame && typeof window !== "undefined" && (
+                  <a
+                    href={window.location.href}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    aria-label="Open Assistant in full browser tab"
+                    className="min-h-[40px] px-2.5 flex items-center gap-1.5 rounded-xl text-xs font-medium text-sky-300 hover:bg-white/[0.06] transition-colors whitespace-nowrap"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5" />
+                    <span>Full Tab</span>
+                  </a>
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={handleMinimizeSheet}
+                aria-label="Minimize assistant to bottom dock"
+                className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-slate-400 hover:text-slate-100 hover:bg-white/[0.06] transition-colors cursor-pointer shrink-0"
+              >
+                <ChevronDown className="h-4 w-4" />
+              </button>
             </div>
-          </div>
+
+            {/* Compact Orb + Live Assistant Headline & Streaming Caption */}
+            <div className="flex items-center gap-3.5 sm:gap-4">
+              <VoiceOrb
+                size="compact"
+                state={sessionState}
+                micAnalyser={micAnalyser}
+                speakerAnalyser={speakerAnalyser}
+                onToggle={handleToggleSession}
+              />
+
+              <div className="min-w-0 flex-1 text-left space-y-1">
+                <p className="font-display text-base sm:text-lg font-semibold tracking-tight text-slate-100 truncate">
+                  {statusHeadline}
+                </p>
+
+                {errorMessage ? (
+                  <p
+                    role="alert"
+                    className="text-xs sm:text-sm text-rose-300 leading-snug line-clamp-2"
+                  >
+                    {errorMessage}
+                  </p>
+                ) : !transcriptOpen && latestCaption ? (
+                  <button
+                    type="button"
+                    onClick={() => setTranscriptOpen(true)}
+                    className="block text-left text-xs sm:text-sm text-slate-300 hover:text-white transition-colors line-clamp-2 cursor-pointer"
+                  >
+                    <span className="text-slate-500 mr-1.5">
+                      {latestCaption.role === "user" ? "You:" : "Aura:"}
+                    </span>
+                    {latestCaption.text}
+                  </button>
+                ) : (
+                  <p className="text-xs text-slate-400 line-clamp-1">
+                    {preferences.contacts.length > 0
+                      ? `${preferences.contacts.length} saved contact${
+                          preferences.contacts.length === 1 ? "" : "s"
+                        } ready · English, हिन्दी, ଓଡ଼ିଆ, Hinglish`
+                      : "English · हिन्दी · ଓଡ଼ିଆ · Hinglish"}
+                  </p>
+                )}
+              </div>
+            </div>
 
           {/* Direct One-Tap Favorite Contacts or Quick Import */}
           {favoriteContacts.length > 0 ? (
@@ -1318,6 +1387,7 @@ export default function App() {
           </div>
         </div>
       </section>
+      )}
 
       {/* Memory & Contacts Sheet */}
       <PreferencesSheet

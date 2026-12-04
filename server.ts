@@ -866,6 +866,8 @@ async function startServer(): Promise<void> {
     res.json({ ok: true });
   });
 
+  const isProd = process.env.NODE_ENV === "production";
+  const disableHmr = process.env.DISABLE_HMR === "true";
   const server = http.createServer(app);
   const wss = new WebSocketServer({ noServer: true });
 
@@ -875,7 +877,7 @@ async function startServer(): Promise<void> {
       wss.handleUpgrade(request, socket, head, (ws) => {
         wss.emit("connection", ws, request);
       });
-    } else {
+    } else if (isProd || disableHmr) {
       socket.destroy();
     }
   });
@@ -1108,13 +1110,38 @@ async function startServer(): Promise<void> {
     });
   });
 
-  const isProd = process.env.NODE_ENV === "production";
   if (!isProd) {
     const { createServer: createViteServer } = await import("vite");
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        allowedHosts: true,
+        ...(disableHmr ? { hmr: false, ws: false } : { ws: { server } }),
+      },
       appType: "spa",
     });
+
+    if (disableHmr) {
+      app.get("/@vite/client", async (req, res, next) => {
+        try {
+          const transformed = await vite.transformRequest(req.originalUrl);
+          if (!transformed) {
+            next();
+            return;
+          }
+          const code = transformed.code.replace(
+            /transport\.connect\(createHMRHandler\(handleMessage\)\);?/,
+            "/* HMR WebSocket disabled via DISABLE_HMR */"
+          );
+          res.setHeader("Content-Type", "application/javascript; charset=utf-8");
+          res.setHeader("Cache-Control", "no-cache");
+          res.send(code);
+        } catch (err) {
+          next(err);
+        }
+      });
+    }
+
     app.use(vite.middlewares);
   } else {
     const distPath = path.resolve(__dirname, "dist");
