@@ -1,0 +1,6 @@
+{
+  "name": "Aura Voice Assistant",
+  "description": "Real-time multilingual voice assistant with animated audio orb, barge-in support, and live conversation transcript.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
